@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-user-resource-limits: user resource limits component model.
 //!
 //! Real implementation: limits, events, validation, deterministic storage.
