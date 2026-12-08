@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-user-resource-limits — rlimit inspection & plans.
 //!
 //! Parses /proc/self/limits (and per-process via /proc/PID/limits),
