@@ -1,164 +1,63 @@
-//! SigmaOS-user-resource-limits — CLI over the persistent limit store.
-//!
-//! Commands:
-//!   limit add <id> <name> [kind] [detail]
-//!   limit list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
-//!
-//! Store location: `--store PATH`, `$SIGMAOS_USER_RESOURCE_LIMITS_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/user-resource-limits.db`.
+use std::env;
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use user_resource_limits::{Event, Limit, UserResourceLimits};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-user-resource-limits: {msg}");
-    ExitCode::FAILURE
-}
-
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-user-resource-limits [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 limit add <id> <name> [kind] [detail]\n\
-         \x20 limit list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
-}
-
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_USER_RESOURCE_LIMITS_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/user-resource-limits.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/user-resource-limits.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("user-resource-limits.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("pid") if args.len() > 2 => {
+            if let Ok(pid) = args[2].parse::<u32>() {
+                for l in user_resource_limits::live(Some(pid)) {
+                    println!(
+                        "{:<28} {:>12} {:>12} {}",
+                        l.name,
+                        fmt(l.soft),
+                        fmt(l.hard),
+                        l.units
+                    );
+                }
             }
-        } else {
-            rest.push(a.clone());
+        }
+        Some("plan") if args.len() > 4 => {
+            // plan <pid> <limit-name> <soft> <hard>  ("unlimited" or number)
+            let pid: u32 = args[2].parse().unwrap_or(0);
+            let pv = |s: &str| {
+                if s == "unlimited" {
+                    user_resource_limits::LimitValue::Inf
+                } else {
+                    s.parse::<u64>()
+                        .map(user_resource_limits::LimitValue::Bytes)
+                        .unwrap_or(user_resource_limits::LimitValue::Inf)
+                }
+            };
+            match user_resource_limits::prlimit_plan(pid, &args[3], pv(&args[4]), pv(&args[5])) {
+                Ok(cmd) => println!("{}", cmd.join(" ")),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {
+            let limits = user_resource_limits::live(None);
+            for l in &limits {
+                println!(
+                    "{:<28} {:>12} {:>12} {}",
+                    l.name,
+                    fmt(l.soft),
+                    fmt(l.hard),
+                    l.units
+                );
+            }
+            let findings = user_resource_limits::audit(&limits);
+            for f in findings {
+                println!("finding: {f}");
+            }
         }
     }
-    Ok((path, rest))
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
+fn fmt(v: user_resource_limits::LimitValue) -> String {
+    match v {
+        user_resource_limits::LimitValue::Inf => "unlimited".into(),
+        user_resource_limits::LimitValue::Bytes(n) => n.to_string(),
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match UserResourceLimits::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "limit" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_limit(Limit {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for it in store.limits() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("limits: {}", store.limit_count());
-            println!("events: {}", store.event_count());
-        }
-        _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
