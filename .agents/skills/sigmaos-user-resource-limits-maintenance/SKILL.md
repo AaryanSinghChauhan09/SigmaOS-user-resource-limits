@@ -1,6 +1,6 @@
 ---
 name: sigmaos-user-resource-limits-maintenance
-description: Maintain SigmaOS-user-resource-limits (system): user resource limits
+description: "Maintain SigmaOS-user-resource-limits (system): user resource limits"
 ---
 
 # SigmaOS-user-resource-limits Maintenance & Parity Skill
