@@ -4,7 +4,7 @@ user resource limits
 
 ## Overview
 
-`SigmaOS-user-resource-limits` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-user-resource-limits` — user resource limits. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
