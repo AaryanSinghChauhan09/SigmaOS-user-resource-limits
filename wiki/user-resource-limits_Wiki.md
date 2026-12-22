@@ -4,7 +4,7 @@ user resource limits
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-user-resource-limits`
 - **Maturity:** Implemented
 - **Language:** rust
 
