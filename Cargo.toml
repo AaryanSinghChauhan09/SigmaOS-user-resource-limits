@@ -3,7 +3,7 @@ name = "SigmaOS-user-resource-limits"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS user-resource-limits component - user_management"
+description = "user resource limits"
 
 [lib]
 name = "user_resource_limits"
